@@ -56,6 +56,14 @@ ansi_reset() { printf '\033[0m'; }
 ansi_dim() { printf '\033[2m'; }
 ansi_url() { printf '\033[38;5;33m'; }
 
+# After Enter, the prompt and typed text stay on the previous line.
+# Erase that line so the server echo is the only copy of the message.
+clear_submitted_input_line() {
+  if [[ -t 1 ]]; then
+    printf '\033[1A\033[2K'
+  fi
+}
+
 alias_color_code() {
   local alias="$1"
   case "$alias" in
@@ -296,12 +304,37 @@ cmd_follow() {
   poll_loop "$last_ts"
 }
 
-cmd_chat() {
-  local last_ts poller_pid line
+chat_help() {
+  cat <<'EOF'
+available commands:
+  /help          show this help
+  /nick [name]   show or set your nickname
+  /read          show the latest 10 messages
+  /quit          exit chat (also /exit)
+EOF
+}
 
-  echo "chat mode: $ROOM"
-  echo "type /quit to exit"
-  echo "type /read to show the latest 10 messages"
+set_chat_nick() {
+  local new_nick="$1"
+
+  # Trim surrounding whitespace
+  new_nick="${new_nick#"${new_nick%%[![:space:]]*}"}"
+  new_nick="${new_nick%"${new_nick##*[![:space:]]}"}"
+
+  if [[ -z "$new_nick" ]]; then
+    echo "nick: $ALIAS"
+    return 0
+  fi
+
+  ALIAS="$new_nick"
+  echo "nick set to: $ALIAS"
+}
+
+cmd_chat() {
+  local last_ts poller_pid line cmd arg
+
+  echo "chat mode: $ROOM as $ALIAS"
+  echo "type /help for commands"
 
   last_ts="$(anchor_live)" || {
     echo "error: failed to anchor chat mode" >&2
@@ -317,15 +350,33 @@ cmd_chat() {
   while true; do
     printf '> '
     IFS= read -r line || break
+    clear_submitted_input_line
 
-    case "$line" in
+    cmd="${line%% *}"
+    if [[ "$line" == *" "* ]]; then
+      arg="${line#* }"
+    else
+      arg=""
+    fi
+
+    case "$cmd" in
       /quit|/exit)
         break
+        ;;
+      /help)
+        chat_help
+        ;;
+      /nick)
+        set_chat_nick "$arg"
         ;;
       /read)
         cmd_read 10
         ;;
       "")
+        ;;
+      /*)
+        echo "unknown command: $cmd"
+        echo "type /help for a list of commands"
         ;;
       *)
         cmd_send "$line"
